@@ -1,0 +1,329 @@
+================================================================================
+       TPO PROGRAMACIÓN 3 - RED SOCIAL
+       INFORME DE REFACTORIZACIÓN ALGORÍTMICA
+================================================================================
+
+Este informe documenta la refactorización de dos ejercicios del trabajo práctico.
+En cada caso se describe el problema original, la nueva estrategia adoptada,
+el análisis de complejidad y los detalles de implementación.
+
+
+================================================================================
+EJERCICIO 1: ASIGNACIÓN DE PUBLICIDAD — MAXIMIZANDO ALCANCE
+Archivo: alcance_vfinal.py
+================================================================================
+
+------------------------------------------------------------------------
+1. PROBLEMA QUE SE INTENTA RESOLVER
+------------------------------------------------------------------------
+
+Se dispone de una red social universitaria con N usuarios y un catálogo de
+M categorías de interés (Deportes, Tecnología, Salud, etc.). Cada categoría
+tiene un costo de publicación y cubre un subconjunto de usuarios de la red.
+
+El objetivo es seleccionar un subconjunto de categorías cuyo costo total no
+supere un presupuesto máximo, de forma tal que la cantidad de usuarios únicos
+alcanzados sea la mayor posible.
+
+El desafío central es que los conjuntos de usuarios de distintas categorías
+se SOLAPAN: un mismo usuario puede estar en varias categorías. Por lo tanto,
+la ganancia real de agregar una categoría depende de qué otras categorías ya
+fueron seleccionadas. Este fenómeno hace que la elección localmente óptima
+(mejor ratio usuarios/costo en cada paso) no garantice el óptimo global.
+
+Este problema es una variante del problema de COBERTURA MÁXIMA CON RESTRICCIÓN
+DE PRESUPUESTO (Maximum Coverage Problem), que pertenece a la clase NP-difícil
+en su formulación general.
+
+Versión anterior:
+  El algoritmo Greedy seleccionaba iterativamente la categoría con mayor ratio
+  (usuarios nuevos / costo), ignorando cómo los conjuntos se solapan entre sí.
+  Esto puede llevar a resultados subóptimos cuando la combinación de dos
+  categorías "menos eficientes" individualmente cubre más usuarios que la
+  categoría más eficiente por sí sola.
+
+------------------------------------------------------------------------
+2. ESTRATEGIA ELEGIDA: BACKTRACKING CON SUMA DE SUBCONJUNTOS
+------------------------------------------------------------------------
+
+Se reemplazó el algoritmo Greedy por Backtracking con poda, modelando el
+problema como una variante del problema de SUMA DE SUBCONJUNTOS (Subset Sum):
+
+  Dado un conjunto de M elementos (categorías), cada uno con un peso (costo)
+  y un valor (usuarios cubiertos), encontrar el subconjunto de peso total
+  <= presupuesto_max que maximiza el valor total (cobertura real, considerando
+  solapamientos mediante la unión de conjuntos).
+
+El árbol de decisión tiene dos ramas en cada nivel:
+  - INCLUIR la categoría actual en la selección (si entra en el presupuesto).
+  - EXCLUIR la categoría actual y continuar con la siguiente.
+
+Se aplican dos podas para reducir el espacio de búsqueda:
+
+  PODA 1 — FACTIBILIDAD:
+    Si agregar la categoría actual supera el presupuesto disponible,
+    la rama de inclusión no se explora. El algoritmo avanza directamente
+    a la rama de exclusión.
+
+  PODA 2 — COTA OPTIMISTA:
+    Antes de explorar cualquier rama, se calcula una cota superior de la
+    cobertura alcanzable desde el estado actual: se asume que se pueden
+    tomar todas las categorías restantes que quepan en el presupuesto y
+    se calcula la unión de sus conjuntos de usuarios.
+    Si esta cota no supera la mejor solución encontrada hasta el momento,
+    la rama completa se abandona sin explorarla.
+
+Esta estrategia garantiza encontrar la solución ÓPTIMA (a diferencia del
+Greedy), evaluando la cobertura real mediante unión de conjuntos en cada nodo.
+
+------------------------------------------------------------------------
+3. COMPLEJIDAD DEL ALGORITMO Y DEL PROGRAMA
+------------------------------------------------------------------------
+
+  ALGORITMO ANTERIOR (Greedy):
+    - Tiempo: O(M^2 * U), donde M = categorías, U = promedio de usuarios
+      por categoría. En cada paso se recorren los M candidatos restantes
+      y se calcula la diferencia de conjuntos para obtener usuarios nuevos.
+    - Espacio: O(U) para el conjunto de usuarios alcanzados.
+    - Calidad: No garantiza la solución óptima.
+
+  ALGORITMO NUEVO (Backtracking):
+    - Tiempo en el PEOR CASO: O(M * 2^M), ya que el árbol de recursión
+      tiene 2^M hojas (todos los subconjuntos posibles) y cada nodo realiza
+      O(M) trabajo para calcular la cota optimista.
+      Con M = 20 categorías: 2^20 = 1.048.576 subconjuntos teóricos.
+
+    - Tiempo CON PODAS (caso práctico): Las podas reducen drásticamente el
+      espacio explorado. En la ejecución con M = 20 y presupuesto = 300,
+      se realizaron solo 77 llamadas recursivas sobre un máximo teórico de
+      más de un millón. La poda por cota optimista es especialmente efectiva
+      cuando el presupuesto es ajustado respecto a los costos disponibles.
+
+    - Calidad: Garantiza la solución ÓPTIMA en todos los casos.
+
+    Nota: la complejidad exponencial del backtracking es manejable gracias
+    a que M = 20 (fijo por el dominio del problema) y las podas lo hacen
+    eficiente en la práctica.
+
+------------------------------------------------------------------------
+4. IMPLEMENTACIÓN DE LA MEJORA
+------------------------------------------------------------------------
+
+Se implementó la función backtracking_max_cobertura() que reemplaza a
+greedy_max_cobertura_con_fracciones(). La estructura es la siguiente:
+
+  PREPROCESAMIENTO:
+    Las categorías se ordenan por costo ascendente antes de iniciar la
+    búsqueda. Esto permite que la poda de factibilidad actúe temprano
+    (los elementos más baratos se consideran primero, dejando más
+    presupuesto disponible durante la exploración de ramas).
+
+  FUNCIÓN AUXILIAR _cota_optimista(idx, alcanzados, costo_actual):
+    Recorre las categorías desde la posición idx hasta el final.
+    Para cada categoría que cabe en el presupuesto restante, une su
+    conjunto de usuarios al conjunto potencial. Retorna el tamaño de
+    ese conjunto como cota superior de cobertura alcanzable.
+
+  FUNCIÓN RECURSIVA _backtrack(idx, costo_actual, alcanzados, seleccion):
+    1. Actualiza la mejor solución si la cobertura actual la supera.
+    2. Retorna si se procesaron todas las categorías (caso base).
+    3. Calcula la cota optimista; si no mejora la mejor solución, poda.
+    4. RAMA DE INCLUSIÓN: si la categoría cabe en el presupuesto,
+       actualiza el conjunto de alcanzados mediante unión de conjuntos,
+       agrega la categoría a la selección y llama recursivamente.
+       Luego deshace el cambio (backtrack).
+    5. RAMA DE EXCLUSIÓN: llama recursivamente sin incluir la categoría.
+
+  RESULTADO:
+    Al finalizar, se imprime la selección óptima con el detalle de cada
+    categoría elegida y el resumen de cobertura y presupuesto utilizado.
+
+  DIFERENCIA CLAVE CON EL GREEDY:
+    El Greedy calculaba usuarios_nuevos = usuarios_categoria - alcanzados
+    en cada paso, eligiendo el mejor ratio local. Podía elegir A y B cuando
+    la combinación óptima era B y C (por solapamiento de A con B).
+    El Backtracking evalúa TODAS las combinaciones válidas y retorna la
+    de mayor cobertura real (unión exacta de conjuntos).
+
+
+================================================================================
+EJERCICIO 2: SIMULACIÓN DE BLOQUEOS Y CONEXIONES ALTERNATIVAS
+Archivo: bloqueos_kruskal.py
+================================================================================
+
+------------------------------------------------------------------------
+1. PROBLEMA QUE SE INTENTA RESOLVER
+------------------------------------------------------------------------
+
+Se modela la red de amistades del campus como un grafo no dirigido y ponderado,
+donde los nodos representan usuarios y las aristas representan conexiones con
+un costo asociado. Un "bloqueo" consiste en eliminar una arista (u, v) del grafo.
+
+El problema tiene dos etapas:
+
+  ETAPA A — ANÁLISIS DE CONECTIVIDAD:
+    Determinar si, tras el bloqueo, los usuarios u y v siguen comunicados
+    a través de algún camino alternativo en el grafo. De ser así, informar
+    cuál es ese camino y cuánto cuesta recorrerlo.
+
+  ETAPA B — PROPUESTA DE RECONEXIÓN:
+    Si el bloqueo desconecta la red (no existe camino alternativo entre
+    algunas partes del grafo), identificar los grupos de usuarios que quedaron
+    aislados entre sí (componentes conexas) y proponer el conjunto mínimo de
+    nuevas conexiones para restaurar la conectividad de toda la red.
+
+Versión anterior:
+  Se utilizaba el Algoritmo de Kruskal con Union-Find (DSU) para construir
+  un bosque de expansión mínima sobre el grafo resultante del bloqueo.
+  El DSU determinaba la cantidad de componentes conexas (de forma binaria:
+  conectado o no conectado), y el candidato de reconexión por componente
+  se elegía como el nodo que participaba en la arista de menor costo del
+  subárbol. No existía manera de conocer el camino alternativo ni su costo.
+
+------------------------------------------------------------------------
+2. ESTRATEGIA ELEGIDA: ALGORITMO DE FLOYD-WARSHALL
+------------------------------------------------------------------------
+
+Se reemplazó Kruskal+DSU por el algoritmo de Floyd-Warshall, un algoritmo
+de PROGRAMACIÓN DINÁMICA que calcula los caminos de costo mínimo entre
+TODOS los pares de nodos del grafo simultáneamente.
+
+La recurrencia central es:
+
+  dist[i][j] = min( dist[i][j], dist[i][k] + dist[k][j] )
+
+para todo par (i, j) y cada nodo intermedio k, iterando k de 0 a n-1.
+
+La interpretación es: "¿conviene ir de i a j directamente, o es más barato
+pasar por el nodo k?". Al completar las iteraciones para todos los k,
+dist[i][j] contiene el costo del camino mínimo entre i y j en el grafo.
+
+Adicionalmente se mantiene una matriz de predecesores next_node[i][j],
+que almacena el primer nodo a visitar al salir de i en dirección a j.
+Esta matriz permite reconstruir el camino completo en O(p), donde p
+es la longitud del camino.
+
+Con la matriz de Floyd se pueden responder tres preguntas clave:
+  1. ¿Existe camino de i a j?  →  dist[i][j] < INF
+  2. ¿Cuánto cuesta el camino mínimo de i a j?  →  dist[i][j]
+  3. ¿Por qué nodos pasa ese camino?  →  reconstruct_path(next_node, i, j)
+
+Esto supera ampliamente la información que provee el DSU (solo sí/no).
+
+Para la selección de candidatos de reconexión se aprovecha la matriz de
+Floyd para calcular la CENTRALIDAD de cada nodo dentro de su componente:
+
+  centralidad(v) = suma de dist[v][u] para todo u en la misma componente
+
+El nodo con menor centralidad es el más "céntrico" de su componente y,
+por lo tanto, el más adecuado como punto de reconexión, ya que está más
+cerca (en términos de costo) de todos los demás nodos de su grupo.
+
+------------------------------------------------------------------------
+3. COMPLEJIDAD DEL ALGORITMO Y DEL PROGRAMA
+------------------------------------------------------------------------
+
+Se utilizan las siguientes variables:
+  n = cantidad de nodos (usuarios) en el grafo
+  E = cantidad de aristas (amistades)
+  k = cantidad de componentes conexas tras el bloqueo
+  s = tamaño promedio de cada componente (s = n / k)
+  p = longitud del camino alternativo encontrado
+
+  ALGORITMO ANTERIOR (Kruskal + DSU):
+    - Ordenamiento de aristas:  O(E log E)
+    - Operaciones DSU:          O(E * α(n))   [α = inversa de Ackermann, ~O(1)]
+    - Detección de componentes: O(n)
+    - Selección de candidatos:  O(E)  [arista de menor costo por componente]
+    - Total:                    O(E log E)
+
+  ALGORITMO NUEVO (Floyd-Warshall):
+    - floyd_warshall():             O(n^3) tiempo
+    - find_components_floyd():      O(n^2)
+    - pick_candidate_by_centrality(): O(k * s^2) = O(n^2 / k)
+    - reconstruct_path():           O(p)
+    - _validate_connectivity():     O(n + E)  [BFS]
+    - Total dominado por Floyd:     O(n^3) tiempo
+
+    La ventaja de Floyd no está en la velocidad en este caso, sino en la
+    RIQUEZA DE INFORMACIÓN que provee su matriz de distancias.
+
+------------------------------------------------------------------------
+4. IMPLEMENTACIÓN DE LA MEJORA
+------------------------------------------------------------------------
+
+Se agregaron las siguientes funciones y se modificó el flujo de run():
+
+  floyd_warshall(n, edges):
+    Inicializa dos matrices n×n:
+      - dist[i][j] = INF para i ≠ j, 0 para i = j.
+      - next_node[i][j] = None para todos los pares.
+    Carga las aristas directas: dist[u][v] = dist[v][u] = costo,
+    y next_node[u][v] = v, next_node[v][u] = u.
+    Ejecuta la triple iteración (k, i, j):
+      via_k = dist[i][k] + dist[k][j]
+      Si via_k < dist[i][j]:
+        dist[i][j] = via_k
+        next_node[i][j] = next_node[i][k]   ← primer paso hacia j pasa por k
+    Retorna (dist, next_node).
+
+  reconstruct_path(next_node, u, v):
+    Si next_node[u][v] es None, no hay camino: retorna lista vacía.
+    Comienza con path = [u] y sigue la cadena:
+      current = next_node[current][v]
+    hasta que current == v, agregando cada nodo al camino.
+    Retorna la lista completa de nodos del camino.
+
+  find_components_floyd(n, dist):
+    Recorre los nodos de 0 a n-1. Para cada nodo i no asignado aún,
+    lo marca como representante de una nueva componente y busca todos los
+    j > i con dist[i][j] < INF para agregarlos a esa componente.
+    Reemplaza completamente al build_components() basado en DSU.
+
+  pick_candidate_by_centrality(components, dist):
+    Para cada componente, calcula la centralidad de cada nodo:
+      centralidad(v) = sum(dist[v][u] for u in componente if u != v)
+    Elige el nodo con menor centralidad como candidato de reconexión.
+    Reemplaza a pick_candidate_by_min_edge_in_tree().
+
+  MODIFICACIONES EN run():
+    Paso 4: Se llama a floyd_warshall() en lugar de kruskal_forest().
+    Paso 5: Se consulta dist[block_u][block_v]:
+      - Si < INF: se reconstruye y muestra el camino alternativo con su costo.
+      - Si == INF: se informa la desconexión y se procede a la reconexión.
+    Pasos 6-9: Se usan find_components_floyd() y pick_candidate_by_centrality()
+      en lugar de sus equivalentes basados en Kruskal/DSU.
+    La validación final conserva BFS (función _validate_connectivity()).
+
+  EJEMPLO DE SALIDA con bloqueo (0, 1) — red que sigue conexa:
+      Existe camino alternativo entre 0 y 1. Costo total: 6
+       Ruta: 0 (Juan Aguirre) -> 2 (Mateo Gonzalez) -> 1 (Lucia Fernandez)
+       La red sigue siendo completamente conexa.
+ 
+  EJEMPLO DE SALIDA con bloqueo (8, 9) — red que se desconecta:
+     No existe camino alternativo entre 8 y 9. La red quedó desconectada.
+    Componentes encontradas: 2
+      Componente root=0 | tamaño=9 | candidato=4 | centralidad=31.0
+      Componente root=9 | tamaño=11 | candidato=14 | centralidad=47.0
+    + Conectar 4 <-> 14
+     Validación: el grafo queda conexo.
+
+
+================================================================================
+CONCLUSIÓN
+================================================================================
+
+Las dos refactorizaciones introducen estrategias algorítmicas distintas:
+
+  alcance_vfinal.py   →   BACKTRACKING (exploración exhaustiva con poda)
+  bloqueos_kruskal.py →   PROGRAMACIÓN DINÁMICA (Floyd-Warshall)
+
+En ambos casos la mejora no es solo de eficiencia sino de CALIDAD del resultado:
+
+  - El Backtracking garantiza la cobertura óptima real, considerando correctamente
+    los solapamientos entre categorías que el Greedy no podía manejar.
+
+  - Floyd-Warshall provee información riquísima (caminos, costos, centralidad)
+    que el Kruskal+DSU no podía ofrecer, permitiendo detectar caminos alternativos
+    y elegir mejores puntos de reconexión basados en la estructura del grafo.
+================================================================================

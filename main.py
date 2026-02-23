@@ -55,21 +55,21 @@ def run_alcance():
     print("=" * 60)
     print("\nEste ejercicio maximiza la cobertura de usuarios")
     print("seleccionando categorías de interés con un presupuesto")
-    print("limitado (algoritmo Greedy con fracciones).")
+    print("limitado (Backtracking: Suma de Subconjuntos).")
     print()
-    
+
     try:
-        from alcance_vfinal import simular_red_social, indexar_usuarios_por_interes, greedy_max_cobertura_con_fracciones
-        
+        from alcance_vfinal import simular_red_social, indexar_usuarios_por_interes, backtracking_max_cobertura
+
         try:
             presupuesto = input("Presupuesto máximo (default=300): ").strip()
             presupuesto = int(presupuesto) if presupuesto else 300
         except ValueError:
             presupuesto = 300
-        
+
         users, intereses = simular_red_social()
         idx = indexar_usuarios_por_interes(users, len(intereses))
-        greedy_max_cobertura_con_fracciones(intereses, idx, presupuesto, len(users))
+        backtracking_max_cobertura(intereses, idx, presupuesto, len(users))
             
     except Exception as e:
         print(f"\n❌ Error inesperado: {e}")

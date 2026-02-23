@@ -1,5 +1,5 @@
 from dataclasses import dataclass
-from typing import List, Dict, Set, Tuple, Optional
+from typing import List, Dict, Set, Tuple
 import random
 
 
@@ -53,197 +53,109 @@ def indexar_usuarios_por_interes(users: List[User], n_intereses: int) -> Dict[in
     return idx
 
 
-def _tomar_subset_deterministico(s: Set[int], k: int, seed: int) -> Set[int]:
-    """
-    Toma k elementos de un set de forma reproducible (sin depender del orden interno del set).
-    """
-    if k <= 0:
-        return set()
-    if k >= len(s):
-        return set(s)
-    rng = random.Random(seed)
-    lista = sorted(s)  # estable
-    return set(rng.sample(lista, k))
-
-
-def _stats_categoria(interes_id: int,
-                     usuarios_por_interes: Dict[int, Set[int]],
-                     alcanzados: Set[int]) -> Tuple[int, int, float]:
-    """
-    Devuelve (alcanzados_en_categoria, total_en_categoria, porcentaje)
-    """
-    total = len(usuarios_por_interes[interes_id])
-    if total == 0:
-        return 0, 0, 0.0
-    alc = len(usuarios_por_interes[interes_id] & alcanzados)
-    return alc, total, 100.0 * alc / total
-
-
-def greedy_max_cobertura_con_fracciones(
+def backtracking_max_cobertura(
     intereses: List[Interes],
     usuarios_por_interes: Dict[int, Set[int]],
     presupuesto_max: int,
     total_usuarios: int,
-    tolerancia_no_usar: int = 15,
-    seed_fracciones: int = 999
 ) -> None:
     """
-    Greedy por eficiencia (usuarios_nuevos / costo) con presupuesto.
-    Mejora:
-      - Si al final queda presupuesto "colgado", se permite comprar una FRACCIÓN
-        del siguiente interés más eficiente para consumir el restante.
+    Backtracking: Suma de Subconjuntos para maximizar cobertura de usuarios.
 
-    Interpretación de fracción:
-      - f = restante / costo_interes
-      - alcanza aprox f * usuarios_nuevos (redondeo hacia abajo)
-      - toma un subconjunto determinístico de esos usuarios
+    Estrategia:
+    - Explora sistemáticamente todos los subconjuntos de intereses cuyo costo
+      total no supera el presupuesto_max (variante del problema Suma de Subconjuntos).
+    - En cada nivel del árbol de recursión decide si INCLUIR o EXCLUIR el interés actual.
+    - Garantiza la solución ÓPTIMA, a diferencia del enfoque Greedy.
+
+    Podas aplicadas:
+    1. Poda de factibilidad: si agregar el interés supera el presupuesto, no se explora
+       la rama de inclusión.
+    2. Poda por cota optimista: si incluso tomando todos los intereses restantes que caben
+       en el presupuesto no se supera la mejor cobertura encontrada, se abandona la rama.
+
+    Ventaja sobre Greedy:
+    - El Greedy elige localmente (mejor ratio usuarios/costo) y puede fallar cuando los
+      intereses tienen usuarios que se SOLAPAN entre categorías.
+    - El Backtracking evalúa la cobertura real (unión de conjuntos) para cada combinación.
     """
 
-    restantes = set(i.id for i in intereses)
-    interes_by_id = {i.id: i for i in intereses}
+    # Ordenar por costo ascendente para agotar el presupuesto más lentamente
+    # y permitir que la cota optimista sea más ajustada en ramas tempranas.
+    intereses_ord = sorted(intereses, key=lambda i: i.costo)
 
-    costo_total = 0
-    alcanzados: Set[int] = set()
+    # Estado mutable compartido entre llamadas recursivas
+    mejor: Dict = {"cobertura": 0, "seleccion": [], "costo": 0, "llamadas": 0}
+
+    def _cota_optimista(idx: int, alcanzados: Set[int], costo_actual: int) -> int:
+        """
+        Cota superior de cobertura alcanzable desde este punto.
+        Asume que se pueden tomar todos los intereses restantes que quepan en el presupuesto.
+        Si esta cota no supera la mejor solución conocida, la rama se poda.
+        """
+        potencial = set(alcanzados)
+        for i in range(idx, len(intereses_ord)):
+            it = intereses_ord[i]
+            if costo_actual + it.costo <= presupuesto_max:
+                potencial |= usuarios_por_interes[it.id]
+        return len(potencial)
+
+    def _backtrack(idx: int, costo_actual: int, alcanzados: Set[int], seleccion: List[Interes]) -> None:
+        mejor["llamadas"] += 1
+
+        # Actualizar la mejor solución encontrada hasta ahora
+        if len(alcanzados) > mejor["cobertura"]:
+            mejor["cobertura"] = len(alcanzados)
+            mejor["seleccion"] = seleccion[:]
+            mejor["costo"] = costo_actual
+
+        # Caso base: se procesaron todos los intereses
+        if idx == len(intereses_ord):
+            return
+
+        # Poda por cota optimista: si el máximo posible no mejora la solución actual, cortar
+        if _cota_optimista(idx, alcanzados, costo_actual) <= mejor["cobertura"]:
+            return
+
+        it = intereses_ord[idx]
+
+        # Rama de INCLUSIÓN: tomar el interés actual si entra en el presupuesto
+        if costo_actual + it.costo <= presupuesto_max:
+            seleccion.append(it)
+            _backtrack(
+                idx + 1,
+                costo_actual + it.costo,
+                alcanzados | usuarios_por_interes[it.id],
+                seleccion,
+            )
+            seleccion.pop()
+
+        # Rama de EXCLUSIÓN: no tomar el interés actual
+        _backtrack(idx + 1, costo_actual, alcanzados, seleccion)
 
     print("\nIntereses disponibles:")
     for i in intereses:
-        print(f"{i.id:02d} - {i.nombre:15s} | Costo: {i.costo}")
+        print(f"  {i.id:02d} - {i.nombre:15s} | Costo: {i.costo}")
 
-    print("\n--- Selección Greedy ---\n")
+    print(f"\n--- Backtracking: Suma de Subconjuntos (presupuesto={presupuesto_max}) ---\n")
+    print("Explorando combinaciones...")
 
-    paso = 1
+    _backtrack(0, 0, set(), [])
 
-    # -----------------------------
-    # FASE 1: solo intereses enteros
-    # -----------------------------
-    while True:
-        mejor_id = None
-        mejor_ratio = 0.0
-        mejor_nuevos = 0
+    print(f"Llamadas recursivas realizadas : {mejor['llamadas']}")
+    print(f"Subconjuntos evaluados (aprox.): 2^{len(intereses)} = {2**len(intereses)} máximo sin podas")
 
-        for iid in list(restantes):
-            it = interes_by_id[iid]
+    print("\n--- Selección Óptima encontrada ---")
+    for it in sorted(mejor["seleccion"], key=lambda i: i.id):
+        n_usuarios_cat = len(usuarios_por_interes[it.id])
+        print(f"  {it.id:02d} - {it.nombre:15s} | Costo: {it.costo:3d} | Usuarios en categoría: {n_usuarios_cat}")
 
-            if costo_total + it.costo > presupuesto_max:
-                continue
-
-            nuevos = usuarios_por_interes[iid] - alcanzados
-            ganancia = len(nuevos)
-            if ganancia <= 0:
-                continue
-
-            ratio = ganancia / it.costo
-            if ratio > mejor_ratio:
-                mejor_ratio = ratio
-                mejor_id = iid
-                mejor_nuevos = ganancia
-
-        if mejor_id is None:
-            break
-
-        it = interes_by_id[mejor_id]
-        costo_total += it.costo
-        alcanzados |= usuarios_por_interes[mejor_id]
-        restantes.remove(mejor_id)
-
-        cobertura = 100 * len(alcanzados) / total_usuarios
-        alc_cat, total_cat, pct_cat = _stats_categoria(mejor_id, usuarios_por_interes, alcanzados)
-
-        print(
-            f"[Paso {paso:02d}] {it.nombre:15s} | "
-            f"Costo {it.costo:3d} | "
-            f"Usuarios nuevos {mejor_nuevos:4d} | "
-            f"Total {len(alcanzados):4d}/{total_usuarios} ({cobertura:5.1f}%) | "
-            f"Presupuesto {costo_total}/{presupuesto_max} | "
-            f"Cobertura en {it.nombre}: {alc_cat}/{total_cat} ({pct_cat:5.1f}%)"
-        )
-        paso += 1
-
-    # -----------------------------
-    # FASE 2: fracciones (relleno)
-    # -----------------------------
-    restante = presupuesto_max - costo_total
-    if restante > tolerancia_no_usar:
-
-        while restante > tolerancia_no_usar:
-            mejor_id = None
-            mejor_ratio = 0.0
-            mejor_nuevos_set: Optional[Set[int]] = None
-
-            for iid in list(restantes):
-                it = interes_by_id[iid]
-                nuevos = usuarios_por_interes[iid] - alcanzados
-                if not nuevos:
-                    continue
-
-                ratio = len(nuevos) / it.costo
-                if ratio > mejor_ratio:
-                    mejor_ratio = ratio
-                    mejor_id = iid
-                    mejor_nuevos_set = nuevos
-
-            if mejor_id is None or mejor_nuevos_set is None:
-                break
-
-            it = interes_by_id[mejor_id]
-
-            # si entra entero, lo compramos entero
-            if it.costo <= restante:
-                costo_total += it.costo
-                alcanzados |= usuarios_por_interes[mejor_id]
-                restantes.remove(mejor_id)
-                restante = presupuesto_max - costo_total
-
-                cobertura = 100 * len(alcanzados) / total_usuarios
-                alc_cat, total_cat, pct_cat = _stats_categoria(mejor_id, usuarios_por_interes, alcanzados)
-
-                print(
-                    f"[Paso {paso:02d}] {it.nombre:15s} | "
-                    f"Costo {it.costo:3d} | "
-                    f"Usuarios nuevos {len(mejor_nuevos_set):4d} | "
-                    f"Total {len(alcanzados):4d}/{total_usuarios} ({cobertura:5.1f}%) | "
-                    f"Presupuesto {costo_total}/{presupuesto_max} | "
-                    f"Cobertura en {it.nombre}: {alc_cat}/{total_cat} ({pct_cat:5.1f}%)"
-                )
-                paso += 1
-                continue
-
-            # fracción: gasto todo el restante
-            gasto = restante
-            f = gasto / it.costo
-
-            nuevos_total = len(mejor_nuevos_set)
-            nuevos_a_tomar = int(nuevos_total * f)
-            if nuevos_a_tomar <= 0:
-                break
-
-            subset = _tomar_subset_deterministico(mejor_nuevos_set, nuevos_a_tomar, seed_fracciones + paso)
-
-            costo_total += gasto
-            alcanzados |= subset
-            restante = presupuesto_max - costo_total
-
-            cobertura = 100 * len(alcanzados) / total_usuarios
-            alc_cat, total_cat, pct_cat = _stats_categoria(mejor_id, usuarios_por_interes, alcanzados)
-
-            print(
-                f"[Paso {paso:02d}] {it.nombre:15s} | "
-                f"Costo {it.costo:3d} | "
-                f"FRACCIÓN {f:0.2f} (gasto {gasto}) | "
-                f"Usuarios nuevos {len(subset):4d} | "
-                f"Total {len(alcanzados):4d}/{total_usuarios} ({cobertura:5.1f}%) | "
-                f"Presupuesto {costo_total}/{presupuesto_max} | "
-                f"Cobertura en {it.nombre}: {alc_cat}/{total_cat} ({pct_cat:5.1f}%)"
-            )
-            paso += 1
-            break
-
-    print("\n--- RESULTADO FINAL ---")
-    print("Presupuesto máximo:", presupuesto_max)
-    print("Presupuesto usado :", costo_total)
-    print("Restante          :", presupuesto_max - costo_total)
-    print("Usuarios alcanzados:", len(alcanzados), "de", total_usuarios)
-    print("Cobertura final   :", f"{100*len(alcanzados)/total_usuarios:.2f}%")
+    print("\n--- RESULTADO FINAL (Backtracking) ---")
+    print(f"Presupuesto máximo : {presupuesto_max}")
+    print(f"Presupuesto usado  : {mejor['costo']}")
+    print(f"Restante           : {presupuesto_max - mejor['costo']}")
+    print(f"Usuarios alcanzados: {mejor['cobertura']} de {total_usuarios}")
+    print(f"Cobertura final    : {100 * mejor['cobertura'] / total_usuarios:.2f}%")
 
 
 if __name__ == "__main__":
@@ -251,7 +163,4 @@ if __name__ == "__main__":
     idx = indexar_usuarios_por_interes(users, len(intereses))
 
     presupuesto = 300
-    greedy_max_cobertura_con_fracciones(
-        intereses, idx, presupuesto, len(users),
-        tolerancia_no_usar=30
-    )
+    backtracking_max_cobertura(intereses, idx, presupuesto, len(users))
